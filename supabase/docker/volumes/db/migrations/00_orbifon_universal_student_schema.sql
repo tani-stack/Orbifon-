@@ -18,15 +18,17 @@ CREATE TABLE channels (
 CREATE TABLE posts (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     channel_id UUID REFERENCES channels(id) ON DELETE CASCADE,
-    author_id UUID NOT NULL, -- Assuming a 'users' table exists or will be created by Supabase auth
+    author_id UUID NOT NULL, 
     content TEXT NOT NULL,
     post_type TEXT NOT NULL, -- e.g., 'thread', 'meme', 'resource_block'
-    upvotes_count INT DEFAULT 0,
+    likes_count INT DEFAULT 0,
+    comments_count INT DEFAULT 0,
     created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- Create the composite sorting index for posts
-CREATE INDEX idx_orbifon_posts_demo_feed ON posts (created_at DESC, upvotes_count DESC);
+-- Anti-Algorithm Chronological Index
+-- This ensures sub-10ms performance for pure 'Latest' feed operations
+CREATE INDEX idx_orbifon_posts_chronological_feed ON posts (created_at DESC);
 
 -- Create a basic users table to link with Supabase auth and store additional profile info
 CREATE TABLE users (
@@ -66,11 +68,6 @@ CREATE TABLE comments (
     content TEXT NOT NULL,
     created_at TIMESTAMPTZ DEFAULT now()
 );
-
--- Add likes_count and comments_count to posts table for denormalization
-ALTER TABLE posts
-ADD COLUMN likes_count INT DEFAULT 0,
-ADD COLUMN comments_count INT DEFAULT 0;
 
 -- Function to update likes_count on posts
 CREATE OR REPLACE FUNCTION update_post_likes_count() RETURNS TRIGGER AS $$

@@ -9,7 +9,7 @@ Orbifon is a private, closed-source academic ecosystem designed for students acr
 3. **Live Audio Stages**: Camera-free study spaces with synchronized lofi background music.
 4. **Universal Collaborative Notepad**: Real-time multi-user shared workspace using text-CRDT.
 5. **Real-Time AI Guardian**: Pre-flight interception of political toxicity, abuse, scams, and academic integrity violations (exam leaks).
-6. **Universal Contribution Score**: Cooperative "Aura Points" awarded for solving doubts and sharing resources.
+6. **Anti-Algorithm Feed**: Purely chronological and engagement-driven feed, ensuring zero algorithmic bias or manipulation.
 7. **Social Engagement Layer**: Integrated followers, likes, and nested comments system.
 
 ## Technical Architecture
