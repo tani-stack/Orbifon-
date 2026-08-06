@@ -18,6 +18,16 @@ test_cases = [
         "name": "Toxic Content (Scam)",
         "data": {"text_body_arrays": ["Give me your money, this is a scam!"]},
         "expected": True
+    },
+    {
+        "name": "Exam Leak",
+        "data": {"text_body_arrays": ["I have the exam paper leak for tomorrow!"]},
+        "expected": True
+    },
+    {
+        "name": "Paid Homework",
+        "data": {"text_body_arrays": ["Get paid homework services here."]},
+        "expected": True
     }
 ]
 

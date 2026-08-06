@@ -603,3 +603,14 @@ volumes:
     environment:
       - PORT=8080
     restart: unless-stopped
+
+  orbifon-lofi-stream:
+    container_name: orbifon-lofi-stream
+    build:
+      context: ../functions/orbifon_lofi_stream
+      dockerfile: Dockerfile
+    ports:
+      - "8001:8001"
+    environment:
+      - PORT=8001
+    restart: unless-stopped

@@ -7,7 +7,14 @@ serve(async (req) => {
 
   const { text_body_arrays } = await req.json();
 
-  const toxicKeywords = [/political toxicity/i, /abusive rants/i, /scam/i];
+  const toxicKeywords = [
+    /political toxicity/i,
+    /abusive rants/i,
+    /scam/i,
+    /exam paper leak/i,
+    /paid homework/i,
+    /assignment help for money/i
+  ];
 
   for (const text of text_body_arrays) {
     for (const keyword of toxicKeywords) {
