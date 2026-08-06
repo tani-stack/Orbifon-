@@ -1,4 +1,4 @@
-FROM denoland/deno:alpine-1.38.0
+FROM denoland/deno:1.46.3
 
 WORKDIR /app
 
@@ -6,4 +6,4 @@ COPY index.ts .
 
 EXPOSE 8001
 
-CMD ["run", "--allow-net", "index.ts"]
+CMD ["run", "--allow-net", "--allow-env", "index.ts"]

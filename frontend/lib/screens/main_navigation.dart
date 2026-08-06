@@ -3,7 +3,14 @@ import '../core/matte_theme.dart';
 import 'home_screen.dart';
 import 'hub_screen.dart';
 import 'notepad_screen.dart';
+import 'dm_screen.dart';
 import 'premium_profile_screen.dart';
+
+// ============================================================
+// ORBIFON MAIN NAVIGATION — Bottom Shell (5 Tabs)
+// ============================================================
+// Feed, Hubs, Notepad, DMs, Profile
+// ============================================================
 
 class MainNavigation extends StatefulWidget {
   const MainNavigation({super.key});
@@ -19,7 +26,7 @@ class _MainNavigationState extends State<MainNavigation> {
     const HomeScreen(),
     const HubScreen(),
     const NotepadScreen(roomId: "global_hub"),
-    const Center(child: Text("Messages", style: TextStyle(color: Colors.white))), // Placeholder for DMs
+    const DMScreen(),
     const PremiumProfileScreen(),
   ];
 
@@ -46,26 +53,19 @@ class _MainNavigationState extends State<MainNavigation> {
           onTap: _onItemTapped,
           type: BottomNavigationBarType.fixed,
           backgroundColor: OrbifonMatteTheme.backgroundDark,
-          selectedItemColor: OrbifonMatteTheme.textPrimary,
+          selectedItemColor: OrbifonMatteTheme.accentPurple,
           unselectedItemColor: OrbifonMatteTheme.textSecondary,
-          showSelectedLabels: false,
-          showUnselectedLabels: false,
+          showSelectedLabels: true,
+          showUnselectedLabels: true,
           items: const [
-            BottomNavigationBarItem(icon: Icon(Icons.home_outlined), activeIcon: Icon(Icons.home), label: "Home"),
-            BottomNavigationBarItem(icon: Icon(Icons.search), activeIcon: Icon(Icons.search_sharp), label: "Search"),
+            BottomNavigationBarItem(icon: Icon(Icons.home_outlined), activeIcon: Icon(Icons.home), label: "Feed"),
+            BottomNavigationBarItem(icon: Icon(Icons.account_tree_outlined), activeIcon: Icon(Icons.account_tree), label: "Hubs"),
             BottomNavigationBarItem(icon: Icon(Icons.edit_note_outlined), activeIcon: Icon(Icons.edit_note), label: "Notepad"),
-            BottomNavigationBarItem(icon: Icon(Icons.mail_outline), activeIcon: Icon(Icons.mail), label: "DMs"),
+            BottomNavigationBarItem(icon: Icon(Icons.chat_bubble_outline), activeIcon: Icon(Icons.chat_bubble), label: "DMs"),
             BottomNavigationBarItem(icon: Icon(Icons.person_outline), activeIcon: Icon(Icons.person), label: "Profile"),
           ],
         ),
       ),
-      floatingActionButton: _selectedIndex == 0
-          ? FloatingActionButton(
-              onPressed: () {},
-              backgroundColor: OrbifonMatteTheme.accentPurple,
-              child: const Icon(Icons.add, color: Colors.white),
-            )
-          : null,
     );
   }
 }

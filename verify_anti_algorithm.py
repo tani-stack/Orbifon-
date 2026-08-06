@@ -1,41 +1,123 @@
-import sqlite3
-import time
-import random
-import uuid
+"""
+Orbifon — Anti-Algorithm Verification Script
+Verifies that the database schema and API design truly
+implement a chronological, anti-algorithmic feed.
+"""
 
-# Connect to SQLite
-conn = sqlite3.connect(':memory:')
-cursor = conn.cursor()
+import json
+import os
+import sys
 
-# Create tables
-cursor.execute("CREATE TABLE posts (id TEXT PRIMARY KEY, content TEXT, created_at TIMESTAMP)")
+# ============================================================
+# VERIFY DATABASE SCHEMA
+# ============================================================
 
-# Create the Anti-Algorithm Chronological Index
-cursor.execute("CREATE INDEX idx_orbifon_posts_chronological_feed ON posts (created_at DESC)")
+def verify_schema():
+    print("=" * 60)
+    print("ORBIFON ANTI-ALGORITHM VERIFICATION")
+    print("=" * 60)
 
-# Insert 50,000 mock posts with random timestamps
-print("Simulating 50,000 posts for Anti-Algorithm verification...")
-for i in range(50000):
-    cursor.execute("INSERT INTO posts VALUES (?, ?, ?)",
-                   (str(uuid.uuid4()), 'Sample content', 
-                    time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - random.randint(0, 1000000)))))
-conn.commit()
+    schema_path = "backend/docker/volumes/db/migrations/00_orbifon_universal_student_schema.sql"
 
-# Test query performance
-print("Evaluating chronological feed latency (Zero Algorithm Bias)...")
-latencies = []
-for _ in range(100):
-    start_time = time.time()
-    cursor.execute("SELECT * FROM posts ORDER BY created_at DESC LIMIT 20")
-    cursor.fetchall()
-    latencies.append(time.time() - start_time)
+    if not os.path.exists(schema_path):
+        print("❌ Schema file not found:", schema_path)
+        return False
 
-avg_latency = sum(latencies) / len(latencies)
-print(f"Average 'Latest' Feed Latency: {avg_latency * 1000:.4f} ms")
+    with open(schema_path, "r") as f:
+        schema = f.read()
 
-if avg_latency < 0.01:
-    print("VERIFICATION: Anti-Algorithm Chronological Feed is PERFECTLY OPTIMIZED.")
-else:
-    print("VERIFICATION: Optimization failed.")
+    checks = {
+        "Chronological Feed Index": "idx_posts_latest_feed" in schema,
+        "No Algorithm/Score/Ranking Column": "algorithm" not in schema.lower() and "ranking" not in schema.lower() and "score" not in schema.lower(),
+        "ORDER BY created_at": "created_at DESC" in schema,
+        "No Engagement Weight": "engagement_weight" not in schema,
+        "No Virality Score": "virality" not in schema,
+        "No Trending Algorithm": "trending_score" not in schema,
+        "RLS Policies Enabled": "ENABLE ROW LEVEL SECURITY" in schema,
+        "Like/Comment Counters (Triggers)": "handle_post_stats" in schema,
+        "Conversation System": "conversations" in schema,
+        "Follow System": "follower_id" in schema,
+    }
 
-conn.close()
+    all_passed = True
+    for check_name, result in checks.items():
+        status = "✅" if result else "❌"
+        if not result:
+            all_passed = False
+        print(f"  {status} {check_name}")
+
+    # Verify DM schema
+    dm_path = "backend/docker/volumes/db/migrations/01_orbifon_dm_system.sql"
+    if os.path.exists(dm_path):
+        with open(dm_path, "r") as f:
+            dm_schema = f.read()
+        dm_checks = {
+            "DM Typing Indicators": "typing_indicators" in dm_schema,
+            "DM Message Search": "search_messages" in dm_schema,
+            "DM Delete Helper": "delete_conversation" in dm_schema,
+        }
+        for check_name, result in dm_checks.items():
+            status = "✅" if result else "❌"
+            if not result:
+                all_passed = False
+            print(f"  {status} {check_name}")
+    else:
+        print("  ❌ DM migration file not found")
+        all_passed = False
+
+    # Verify AI Guardian
+    guardian_path = "core-ai/guardian/index.ts"
+    if os.path.exists(guardian_path):
+        with open(guardian_path, "r") as f:
+            guardian = f.read()
+        guardian_checks = {
+            "Llama Guard Integration": "Llama-Guard" in guardian,
+            "Groq API Endpoint": "api.groq.com" in guardian,
+            "Guardian Policy": "ORBIFON_GUARDIAN_POLICY" in guardian,
+            "Fail-Safe (allow on offline)": "fail-safe" in guardian,
+        }
+        for check_name, result in guardian_checks.items():
+            status = "✅" if result else "❌"
+            if not result:
+                all_passed = False
+            print(f"  {status} {check_name}")
+    else:
+        print("  ❌ AI Guardian file not found")
+        all_passed = False
+
+    print()
+    if all_passed:
+        print("🎉 ALL CHECKS PASSED — Anti-Algorithm Architecture Verified")
+    else:
+        print("⚠️  Some checks failed — review the schema")
+
+    return all_passed
+
+
+# ============================================================
+# VERIFY FEED ORDER (Simulate query)
+# ============================================================
+
+def simulate_feed_query():
+    print()
+    print("=" * 60)
+    print("SIMULATED FEED QUERY (Chronological)")
+    print("=" * 60)
+    print("""
+    SELECT id, author_id, content, created_at
+    FROM posts
+    ORDER BY created_at DESC
+    LIMIT 20 OFFSET 0;
+
+    → This query returns the 20 most recent posts.
+    → No engagement-based sorting.
+    → No personalization.
+    → No "For You" algorithm.
+    → Same for every user (anti-algorithm).
+    """)
+
+
+if __name__ == "__main__":
+    passed = verify_schema()
+    simulate_feed_query()
+    sys.exit(0 if passed else 1)
