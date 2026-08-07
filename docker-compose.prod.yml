@@ -1,0 +1,323 @@
+version: '3.9'
+
+services:
+  # ============================================================
+  # TRAEFIK REVERSE PROXY (HTTPS, Load Balancing)
+  # ============================================================
+  traefik:
+    image: traefik:v3.0
+    container_name: orbifon-traefik
+    restart: unless-stopped
+    command:
+      - "--api.insecure=false"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+      - "--certificatesresolvers.letsencrypt.acme.email=admin@orbifon.com"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--log.level=INFO"
+      - "--accesslog=true"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./letsencrypt:/letsencrypt
+      - ./traefik.yml:/traefik.yml:ro
+    networks:
+      - orbifon-network
+    environment:
+      TRAEFIK_API_DASHBOARD: "true"
+
+  # ============================================================
+  # POSTGRES DATABASE WITH REPLICATION
+  # ============================================================
+  db:
+    image: postgres:16-alpine
+    container_name: orbifon-db-primary
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orbifon_admin"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "-c log_statement=all -c log_duration=on -c log_min_duration_statement=1000"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./backend/docker/volumes/db/migrations:/docker-entrypoint-initdb.d
+      - ./db_backups:/backups
+    ports:
+      - "5432:5432"
+    networks:
+      - orbifon-network
+    labels:
+      - "com.example.description=Orbifon Primary Database"
+
+  # ============================================================
+  # REDIS (Caching, Sessions, Real-time)
+  # ============================================================
+  redis:
+    image: redis:7-alpine
+    container_name: orbifon-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD} --maxmemory 2gb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - orbifon-network
+
+  # ============================================================
+  # SUPABASE (Auth, REST API, Realtime)
+  # ============================================================
+  supabase-db:
+    image: supabase/postgres:17.6
+    container_name: orbifon-supabase
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - supabase_data:/var/lib/postgresql/data
+    networks:
+      - orbifon-network
+
+  # ============================================================
+  # BACKEND API (Fastify + Node.js)
+  # ============================================================
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: orbifon-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      SENTRY_DSN: ${SENTRY_DSN}
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    networks:
+      - orbifon-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.api.rule=Host(`api.orbifon.com`)"
+      - "traefik.http.routers.api.entrypoints=websecure"
+      - "traefik.http.routers.api.tls.certresolver=letsencrypt"
+      - "traefik.http.services.api.loadbalancer.server.port=3000"
+      - "traefik.http.routers.api.middlewares=api-ratelimit"
+      - "traefik.http.middlewares.api-ratelimit.ratelimit.average=100"
+
+  # ============================================================
+  # FRONTEND (React + Vite)
+  # ============================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        VITE_API_URL: https://api.orbifon.com
+        VITE_SUPABASE_URL: ${SUPABASE_URL}
+    container_name: orbifon-frontend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3001"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - orbifon-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.web.rule=Host(`orbifon.com`, `www.orbifon.com`)"
+      - "traefik.http.routers.web.entrypoints=websecure"
+      - "traefik.http.routers.web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.web.loadbalancer.server.port=3001"
+      - "traefik.http.middlewares.web-compress.compress=true"
+
+  # ============================================================
+  # REAL-TIME SERVER (Yjs + WebSocket)
+  # ============================================================
+  realtime:
+    build:
+      context: ./realtime
+      dockerfile: Dockerfile.prod
+    container_name: orbifon-realtime
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      PORT: 8080
+    networks:
+      - orbifon-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.realtime.rule=Host(`realtime.orbifon.com`)"
+      - "traefik.http.routers.realtime.entrypoints=websecure"
+      - "traefik.http.routers.realtime.tls.certresolver=letsencrypt"
+      - "traefik.http.services.realtime.loadbalancer.server.port=8080"
+
+  # ============================================================
+  # AI GUARDIAN (Groq + Deno Edge Functions)
+  # ============================================================
+  guardian:
+    build:
+      context: ./core-ai/guardian
+      dockerfile: Dockerfile.prod
+    container_name: orbifon-guardian
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      PORT: 8000
+      LOG_LEVEL: info
+    networks:
+      - orbifon-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.guardian.rule=Host(`guardian.orbifon.com`)"
+      - "traefik.http.routers.guardian.entrypoints=websecure"
+      - "traefik.http.routers.guardian.tls.certresolver=letsencrypt"
+      - "traefik.http.services.guardian.loadbalancer.server.port=8000"
+
+  # ============================================================
+  # MONITORING: PROMETHEUS
+  # ============================================================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: orbifon-prometheus
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - orbifon-network
+
+  # ============================================================
+  # MONITORING: GRAFANA
+  # ============================================================
+  grafana:
+    image: grafana/grafana:latest
+    container_name: orbifon-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3002:3000"
+    networks:
+      - orbifon-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.rule=Host(`grafana.orbifon.com`)"
+      - "traefik.http.routers.grafana.entrypoints=websecure"
+      - "traefik.http.routers.grafana.tls.certresolver=letsencrypt"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+
+  # ============================================================
+  # LOGGING: ELK STACK (Elasticsearch, Logstash, Kibana)
+  # ============================================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.0.0
+    container_name: orbifon-elasticsearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - xpack.security.enabled=true
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+    networks:
+      - orbifon-network
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.0.0
+    container_name: orbifon-kibana
+    restart: unless-stopped
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: elastic
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD}
+    ports:
+      - "5601:5601"
+    depends_on:
+      - elasticsearch
+    networks:
+      - orbifon-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.kibana.rule=Host(`logs.orbifon.com`)"
+      - "traefik.http.routers.kibana.entrypoints=websecure"
+      - "traefik.http.routers.kibana.tls.certresolver=letsencrypt"
+      - "traefik.http.services.kibana.loadbalancer.server.port=5601"
+
+volumes:
+  db_data:
+  supabase_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+  elasticsearch_data:
+
+networks:
+  orbifon-network:
+    driver: bridge
