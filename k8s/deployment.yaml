@@ -1,0 +1,403 @@
+# ============================================================
+# ORBIFON KUBERNETES DEPLOYMENT MANIFESTS
+# Production-ready Kubernetes configuration for Orbifon
+# ============================================================
+
+---
+# Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orbifon
+  labels:
+    name: orbifon
+
+---
+# ConfigMap for application configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orbifon-config
+  namespace: orbifon
+data:
+  NODE_ENV: "production"
+  LOG_LEVEL: "warn"
+  INSTANCE_URL: "https://orbifon.yourdomain.com"
+  INSTANCE_NAME: "Orbifon"
+  PGRST_DB_SCHEMAS: "public,storage,graphql_public"
+  PGRST_DB_MAX_ROWS: "1000"
+
+---
+# Secret for sensitive data
+apiVersion: v1
+kind: Secret
+metadata:
+  name: orbifon-secrets
+  namespace: orbifon
+type: Opaque
+stringData:
+  JWT_SECRET: "your-super-secret-jwt-key-change-this-in-production"
+  POSTGRES_PASSWORD: "change_me_to_secure_password_32_chars_min"
+  GROQ_API_KEY: "your-groq-api-key-here"
+  ANON_KEY: "your-anon-key-here"
+  SERVICE_ROLE_KEY: "your-service-role-key-here"
+  MASTER_ENCRYPTION_KEY: "your-master-encryption-key-32-chars-min"
+
+---
+# PostgreSQL StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: orbifon-postgres
+  namespace: orbifon
+spec:
+  serviceName: orbifon-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orbifon-postgres
+  template:
+    metadata:
+      labels:
+        app: orbifon-postgres
+    spec:
+      containers:
+      - name: postgres
+        image: supabase/postgres:17.6.1.136
+        ports:
+        - containerPort: 5432
+          name: postgres
+        env:
+        - name: POSTGRES_DB
+          value: orbifon_production
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: orbifon-secrets
+              key: POSTGRES_PASSWORD
+        - name: PGPORT
+          value: "5432"
+        volumeMounts:
+        - name: postgres-storage
+          mountPath: /var/lib/postgresql/data
+        - name: migrations
+          mountPath: /docker-entrypoint-initdb.d
+        livenessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - pg_isready -U postgres
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - pg_isready -U postgres
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+      volumes:
+      - name: migrations
+        configMap:
+          name: orbifon-migrations
+  volumeClaimTemplates:
+  - metadata:
+      name: postgres-storage
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      resources:
+        requests:
+          storage: 50Gi
+
+---
+# PostgreSQL Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: orbifon-postgres
+  namespace: orbifon
+spec:
+  clusterIP: None
+  selector:
+    app: orbifon-postgres
+  ports:
+  - port: 5432
+    targetPort: 5432
+
+---
+# API Server Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orbifon-api
+  namespace: orbifon
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: orbifon-api
+  template:
+    metadata:
+      labels:
+        app: orbifon-api
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - orbifon-api
+              topologyKey: kubernetes.io/hostname
+      containers:
+      - name: api
+        image: orbifon/api-server:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3001
+          name: http
+        envFrom:
+        - configMapRef:
+            name: orbifon-config
+        - secretRef:
+            name: orbifon-secrets
+        env:
+        - name: POSTGRES_HOST
+          value: orbifon-postgres
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_DB
+          value: orbifon_production
+        - name: PORT
+          value: "3001"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1001
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+
+---
+# API Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: orbifon-api
+  namespace: orbifon
+spec:
+  type: LoadBalancer
+  selector:
+    app: orbifon-api
+  ports:
+  - port: 80
+    targetPort: 3001
+    protocol: TCP
+    name: http
+
+---
+# AI Guardian Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orbifon-guardian
+  namespace: orbifon
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: orbifon-guardian
+  template:
+    metadata:
+      labels:
+        app: orbifon-guardian
+    spec:
+      containers:
+      - name: guardian
+        image: orbifon/ai-guardian:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+        env:
+        - name: PORT
+          value: "8000"
+        - name: GROQ_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: orbifon-secrets
+              key: GROQ_API_KEY
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+
+---
+# AI Guardian Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: orbifon-guardian
+  namespace: orbifon
+spec:
+  selector:
+    app: orbifon-guardian
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+
+---
+# Ingress for HTTPS
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: orbifon-ingress
+  namespace: orbifon
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - orbifon.yourdomain.com
+    - api.orbifon.yourdomain.com
+    secretName: orbifon-tls
+  rules:
+  - host: orbifon.yourdomain.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: orbifon-frontend
+            port:
+              number: 80
+  - host: api.orbifon.yourdomain.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: orbifon-api
+            port:
+              number: 80
+
+---
+# HorizontalPodAutoscaler for API
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: orbifon-api-hpa
+  namespace: orbifon
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: orbifon-api
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+
+---
+# NetworkPolicy for security
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orbifon-network-policy
+  namespace: orbifon
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: orbifon
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: orbifon
+  - to:
+    - podSelector: {}
+    ports:
+    - protocol: TCP
+      port: 53
+    - protocol: UDP
+      port: 53
